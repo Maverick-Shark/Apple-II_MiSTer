@@ -1,5 +1,7 @@
 # [Apple IIe](https://en.wikipedia.org/wiki/Apple_IIe) for [MiSTer](https://github.com/MiSTer-devel/Main_MiSTer/wiki)
 
+**Chameleon96** — See [the board guide](CH96.md) for the RBF, Quartus project, memory map and optional SD save-state support. The PSRAM add-on is optional.
+
 This is a MiSTer port of the Apple IIe core from MiST.
 
 ## Description

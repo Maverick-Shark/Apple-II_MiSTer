@@ -1,0 +1,21 @@
+--- a/user_io.cpp
++++ b/user_io.cpp
+@@ -562,6 +562,18 @@
+ 						ss_base = 0;
+ 						printf("Invalid size!\n");
+ 					}
++#ifdef CHAMELEON96
++					// Apple-II uses four 2 MiB slots below the live scaler buffer.
++					else if (is_apple2())
++					{
++						if (ss_base != 0x18000000 || ss_size != 0x00200000)
++						{
++							ss_size = 0;
++							ss_base = 0;
++							printf("Invalid Apple-II save-state layout!\n");
++						}
++					}
++#endif
+ 					else if (ss_base < 0x1E800000 || ss_base >= 0x20000000 || (ss_base + ss_size) >= 0x20000000)
+ 					{
+ 						ss_size = 0;
