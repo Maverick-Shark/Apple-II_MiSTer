@@ -224,8 +224,12 @@ wire [5:0] sd_blk_cnt[3];
 assign sd_blk_cnt[0] = 0;
 assign sd_blk_cnt[1] = 0;
 assign sd_blk_cnt[2] = 0;
-reg   [2:0] sd_rd;
-reg   [2:0] sd_wr;
+// Keep each SD request under one driver. The floppies are module
+// outputs and slot 7 is registered here. Pack only at the HPS interface.
+wire d1_rd, d2_rd, d1_wr, d2_wr;
+reg hdv_rd = 0, hdv_wr = 0;
+wire [2:0] sd_rd = {d2_rd, hdv_rd, d1_rd};
+wire [2:0] sd_wr = {d2_wr, hdv_wr, d1_wr};
 wire  [2:0] sd_ack;
 wire  [8:0] sd_buff_addr;
 wire  [7:0] sd_buff_dout;
@@ -575,13 +579,13 @@ apple2_top apple2_top
 	// drive 2 (channel 1 stays the HDD).  hps_io's streaming protocol is
 	// exactly what the WOZ controller expects.
 	.SD_LBA0(sd_lba[0]),
-	.SD_RD0(sd_rd[0]),
-	.SD_WR0(sd_wr[0]),
+	.SD_RD0(d1_rd),
+	.SD_WR0(d1_wr),
 	.SD_ACK0(sd_ack[0]),
 	.SD_BUFF_DIN0(sd_buff_din[0]),
 	.SD_LBA1(sd_lba[2]),
-	.SD_RD1(sd_rd[2]),
-	.SD_WR1(sd_wr[2]),
+	.SD_RD1(d2_rd),
+	.SD_WR1(d2_wr),
 	.SD_ACK1(sd_ack[2]),
 	.SD_BUFF_DIN1(sd_buff_din[2]),
 	.SD_BUFF_ADDR(sd_buff_addr),
@@ -697,9 +701,9 @@ drive_status_overlay drive_status_overlay
 	.vblank(VBlank),
 	.rgb_in({core_R, core_G, core_B}),
 	.drive1_motor(D1_ACTIVE),
-	.drive1_activity(sd_rd[0] | sd_wr[0]),	// WOZ: activity = SD traffic
+	.drive1_activity(d1_rd | d1_wr),	// WOZ: activity = SD traffic
 	.drive2_motor(D2_ACTIVE),
-	.drive2_activity(sd_rd[2] | sd_wr[2]),
+	.drive2_activity(d2_rd | d2_wr),
 	.hdd_mounted(hdd_mounted),
 	.hdd_activity(hdd_read | hdd_write),
 	.rgb_out(drive_overlay_rgb)
@@ -896,18 +900,18 @@ always @(posedge clk_sys) begin
 	if (dd_reset) begin
 		hdd_command_d <= 0;
 		cpu_wait_hdd <= 0;
-		sd_rd[1] <= 0;
-		sd_wr[1] <= 0;
+		hdv_rd <= 0;
+		hdv_wr <= 0;
 	end else if (!cpu_wait_hdd) begin
 		if (hdd_command && !hdd_command_d) begin
-			sd_rd[1] <= hdd_read;
-			sd_wr[1] <= hdd_write;
+			hdv_rd <= hdd_read;
+			hdv_wr <= hdd_write;
 			cpu_wait_hdd <= 1;
 		end
 	end else if (sd_ack[1]) begin
-		sd_rd[1] <= 0;
-		sd_wr[1] <= 0;
-	end else if (!sd_rd[1] && !sd_wr[1]) begin
+		hdv_rd <= 0;
+		hdv_wr <= 0;
+	end else if (!hdv_rd && !hdv_wr) begin
 		// ACK has fallen after the last byte reached the sector buffer.
 		cpu_wait_hdd <= 0;
 	end
