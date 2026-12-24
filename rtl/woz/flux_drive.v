@@ -1182,9 +1182,12 @@ module flux_drive (
     always @(posedge CLK_14M or posedge RESET) begin
         if (RESET) begin
             bit_position <= 17'd0;
-            bit_timer <= bit_cell_base;  // Start at full bit cell time
-            bit_half_timer <= bit_half_base;
-            bit_cell_cycles_reg <= bit_cell_base;
+            // Async reset must not depend on live WOZ track metadata.
+            // Use the standard 5.25-inch timing (32) until track load
+            // or motor start installs the measured bit-cell timing.
+            bit_timer <= IS_35_INCH ? BIT_CELL_35 : 6'd56;
+            bit_half_timer <= IS_35_INCH ? (BIT_CELL_35 >> 1) : 6'd28;
+            bit_cell_cycles_reg <= IS_35_INCH ? BIT_CELL_35 : 6'd56;
             bit_cell_frac <= 10'd0;
             bit_half_frac <= 10'd0;
             prev_write_mode <= 1'b0;
@@ -1244,8 +1247,6 @@ module flux_drive (
                 bit_position <= 17'd0;
                 bit_timer <= bit_cell_base;  // Full bit cell time
                 bit_half_timer <= bit_half_base;
-                bit_cell_cycles_reg <= bit_cell_base;
-                bit_cell_cycles_reg <= bit_cell_base;
                 bit_cell_cycles_reg <= bit_cell_base;
                 bit_cell_frac <= 10'd0;
                 bit_half_frac <= 10'd0;

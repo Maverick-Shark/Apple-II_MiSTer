@@ -880,52 +880,38 @@ wire hdd_read;
 wire hdd_write;
 reg  hdd_protect;
 reg  cpu_wait_hdd = 0;
+reg  hdd_command_d = 0;
+wire hdd_command = hdd_read | hdd_write;
 
 always @(posedge clk_sys) begin
-	reg state = 0;
-	reg old_ack = 0;
-	reg hdd_read_pending = 0;
-	reg hdd_write_pending = 0;
-
-	old_ack <= sd_ack[1];
-	hdd_read_pending <= hdd_read_pending | hdd_read;
-	hdd_write_pending <= hdd_write_pending | hdd_write;
-
 	if (img_mounted[1]) begin
 		hdd_mounted <= img_size != 0;
 		hdd_protect <= img_readonly;
 	end
 
-	if(dd_reset) begin
-		state <= 0;
+	// The slot ROM executes a command by reading $C0F0. RDY holds the
+	// same address for the entire transfer, so hdd_read/hdd_write can
+	// stay asserted until the CPU resumes. Issue once per access.
+	hdd_command_d <= hdd_command;
+	if (dd_reset) begin
+		hdd_command_d <= 0;
 		cpu_wait_hdd <= 0;
-		hdd_read_pending <= 0;
-		hdd_write_pending <= 0;
 		sd_rd[1] <= 0;
 		sd_wr[1] <= 0;
-	end
-	else if(!state) begin
-		if (hdd_read_pending | hdd_write_pending) begin
-			state <= 1;
-			sd_rd[1] <= hdd_read_pending;
-			sd_wr[1] <= hdd_write_pending;
+	end else if (!cpu_wait_hdd) begin
+		if (hdd_command && !hdd_command_d) begin
+			sd_rd[1] <= hdd_read;
+			sd_wr[1] <= hdd_write;
 			cpu_wait_hdd <= 1;
 		end
-	end
-	else begin
-		if (~old_ack & sd_ack[1]) begin
-			hdd_read_pending <= 0;
-			hdd_write_pending <= 0;
-			sd_rd[1] <= 0;
-			sd_wr[1] <= 0;
-		end
-		else if(old_ack & ~sd_ack[1]) begin
-			state <= 0;
-			cpu_wait_hdd <= 0;
-		end
+	end else if (sd_ack[1]) begin
+		sd_rd[1] <= 0;
+		sd_wr[1] <= 0;
+	end else if (!sd_rd[1] && !sd_wr[1]) begin
+		// ACK has fallen after the last byte reached the sector buffer.
+		cpu_wait_hdd <= 0;
 	end
 end
-
 
 wire D1_ACTIVE,D2_ACTIVE;
 wire D1_MOTOR_ON,D2_MOTOR_ON;
