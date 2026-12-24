@@ -21,9 +21,20 @@
 
 module emu
 (
+`ifdef MISTER_CHAMELEON96
+	`include "template/sys/emu_ports.vh"
+`else
 	`include "sys/emu_ports.vh"
+`endif
 );
 
+`ifdef MISTER_CHAMELEON96
+// All machine RAM lives in the FPGA. Leave both optional chips deselected.
+assign {PSRAM_CE_N, PSRAM2_CE_N} = 2'b11;
+assign {PSRAM_SCLK, PSRAM2_SCLK, PSRAM_SIO_OE, PSRAM2_SIO_OE,
+        PSRAM_SIO_OUT, PSRAM2_SIO_OUT} = '0;
+`endif
+assign HDMI_BOB_DEINT = 1'b0;
 assign USER_OUT = '1;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
@@ -58,8 +69,17 @@ video_freak video_freak
 // X   XXXXXXXXXXXXXXXXXXXXXXXX 
 
 `include "build_id.v" 
+// Main parses a byte address. ram1 counts 64-bit words. Keep the four
+// 2 MiB slots below the Chameleon96 GCR staging and video buffers.
+`ifdef MISTER_CHAMELEON96
+localparam [31:0] SS_BASE = 32'h18000000;
+localparam SS_CONFIG = "SS18000000:200000";
+`else
+localparam [31:0] SS_BASE = 32'h3E000000;
+localparam SS_CONFIG = "SS3E000000:200000";
+`endif
 parameter CONF_STR = {
-	"Apple-II;SS3E000000:200000,UART19200:9600:4800:2400:1200:300;",
+	"Apple-II;", SS_CONFIG, ",UART19200:9600:4800:2400:1200:300;",
 	"-;",
 	"S0,NIBDSKDO PO WOZ,Drive 1;",
 	"S2,NIBDSKDO PO WOZ,Drive 2;",
@@ -121,7 +141,9 @@ parameter CONF_STR = {
 	"P4-;",
 	"P5,Save States;",
 	"P5-;",
+`ifndef MISTER_CHAMELEON96
 	"d8P5oD,Savestates to SDCard,Off,On;",
+`endif
 	"P5oEF,Savestate Slot,1,2,3,4;",
 	"P5rG,Save state (F6);",
 	"P5rH,Restore state (F5);",
@@ -197,6 +219,11 @@ wire saturn_5_inslot = status[31:30] == 2'b10;
 
 
 wire [31:0] sd_lba[3];
+// A block count of zero requests a single 512-byte block.
+wire [5:0] sd_blk_cnt[3];
+assign sd_blk_cnt[0] = 0;
+assign sd_blk_cnt[1] = 0;
+assign sd_blk_cnt[2] = 0;
 reg   [2:0] sd_rd;
 reg   [2:0] sd_wr;
 wire  [2:0] sd_ack;
@@ -298,6 +325,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.gamma_bus(gamma_bus),
 
 	.sd_lba(sd_lba),
+	.sd_blk_cnt(sd_blk_cnt),
 	.sd_rd(sd_rd),
 	.sd_wr(sd_wr),
 	.sd_ack(sd_ack),
@@ -376,11 +404,10 @@ assign AUDIO_S = 0;
 assign AUDIO_MIX = status[8:7];
 
 reg ce_pix;
+reg [2:0] pixel_div = 0;
 always @(posedge CLK_VIDEO) begin
-	reg [2:0] div = 0;
-	
-	div <= div + 1'd1;
-	ce_pix <= status[16] ? &div : &div[1:0];
+	pixel_div <= pixel_div + 1'd1;
+	ce_pix <= status[16] ? &pixel_div : &pixel_div[1:0];
 end
 
 wire led;
@@ -546,8 +573,7 @@ apple2_top apple2_top
 	
 	// WOZ SD block interface: hps_io channel 0 -> drive 1, channel 2 ->
 	// drive 2 (channel 1 stays the HDD).  hps_io's streaming protocol is
-	// exactly what the WOZ expects; sd_blk_cnt is left unconnected (0 =
-	// single-block requests, which is all the WOZ issues).
+	// exactly what the WOZ controller expects.
 	.SD_LBA0(sd_lba[0]),
 	.SD_RD0(sd_rd[0]),
 	.SD_WR0(sd_wr[0]),
@@ -561,8 +587,8 @@ apple2_top apple2_top
 	.SD_BUFF_ADDR(sd_buff_addr),
 	.SD_BUFF_DOUT(sd_buff_dout),
 	.SD_BUFF_WR(sd_buff_wr),
-	.IMG_MOUNTED0(disk_mount[0]),
-	.IMG_MOUNTED1(disk_mount[1]),
+	.IMG_MOUNTED0(img_mounted[0]),
+	.IMG_MOUNTED1(img_mounted[2]),
 	.IMG_READONLY(img_readonly),
 	.IMG_SIZE(img_size),
 
@@ -720,9 +746,25 @@ virtual_keyboard_overlay virtual_keyboard_overlay
 	.rgb_out({R, G, B})
 );
 
+`ifdef MISTER_CHAMELEON96
+// Register the complete overlay pixel in the 14.318 MHz domain. This
+// gives the mixer short, single-cycle paths to its 57.273 MHz inputs.
+reg [23:0] video_rgb;
+reg [3:0] video_timing;
+always @(posedge clk_sys) begin
+	video_rgb <= {R, G, B};
+	video_timing <= {HSync, VSync, HBlank, VBlank};
+end
+`endif
+
 video_mixer #(.LINE_LENGTH(580), .GAMMA(1)) video_mixer
 (
 	.*,
+`ifdef MISTER_CHAMELEON96
+	.R(video_rgb[23:16]), .G(video_rgb[15:8]), .B(video_rgb[7:0]),
+	.HSync(video_timing[3]), .VSync(video_timing[2]),
+	.HBlank(video_timing[1]), .VBlank(video_timing[0]),
+`endif
 	.hq2x(scale==1),
 	.freeze_sync()
 );
@@ -804,7 +846,11 @@ savestate_ui savestate_ui (
 	.status_menumask(ss_menumask)
 );
 
+`ifdef MISTER_CHAMELEON96
+savestate_manager #(.COMMIT_LAST(1'b1)) state_manager (
+`else
 savestate_manager state_manager (
+`endif
 	.clk(clk_sys), .reset(dd_reset),
 	.request_save(ui_save_req), .request_load(ui_load_req),
 	.allow_save_state(!saturn_5_inslot),
@@ -818,7 +864,7 @@ savestate_manager state_manager (
 	.slot_wdata(slot_wdata), .slot_rdata(slot_rdata), .slot_ready(slot_ready)
 );
 
-savestate_ddr #(.BASE_ADDR(29'h07C00000)) ddr_ss (
+savestate_ddr #(.BASE_ADDR(SS_BASE[31:3])) ddr_ss (
 	.clk(clk_sys), .reset(dd_reset),
 	.slot_addr(slot_addr), .slot_sel(ui_ss_slot), .slot_rd(slot_rd), .slot_wr(slot_wr),
 	.slot_wdata(slot_wdata), .slot_rdata(slot_rdata), .slot_ready(slot_ready),
@@ -881,34 +927,18 @@ always @(posedge clk_sys) begin
 end
 
 
-// WOZ IMG_MOUNTED levels: latch the one-cycle hps_io mount pulse into a
-// level (img_size != 0 = disk present).  The WOZ takes IMG_MOUNTED as a
-// LEVEL that stays high while the image is mounted.
-always @(posedge clk_sys) begin
-	if (img_mounted[0])
-		disk_mount[0] <= img_size != 0;
-end
-always @(posedge clk_sys) begin
-	if (img_mounted[2])
-		disk_mount[1] <= img_size != 0;
-end
-	
 wire D1_ACTIVE,D2_ACTIVE;
 wire D1_MOTOR_ON,D2_MOTOR_ON;
 wire D1_IO_ACTIVE,D2_IO_ACTIVE;
 wire D1_STEP_ACTIVE,D2_STEP_ACTIVE;
 wire D1_TRACK_ZERO_STEP,D2_TRACK_ZERO_STEP;
-wire [1:0] DISK_READY;	// unused in WOZ mode (no track buffer)
-reg [1:0]disk_mount;
+wire [1:0] DISK_READY = 2'b00; // unused by the WOZ drives
 
-
-
-// WOZ variant: no floppy_track instances.  The hps_io SD channels 0 and 2
-// feed the WOZ drives directly through the apple2_top SD ports above
-// (the WOZ speaks the hps_io streaming protocol natively - no track
-// buffer bridge needed).
-
-
+`ifdef MISTER_CHAMELEON96
+// The base board has no DE10-Nano LTC2308 cassette ADC.
+assign ADC_BUS = 'Z;
+wire tape_adc = 1'b0, tape_adc_act = 1'b0;
+`else
 wire tape_adc, tape_adc_act;
 ltc2308_tape ltc2308_tape
 (
@@ -917,5 +947,6 @@ ltc2308_tape ltc2308_tape
 	.dout(tape_adc),
 	.active(tape_adc_act)
 );
+`endif
 
 endmodule

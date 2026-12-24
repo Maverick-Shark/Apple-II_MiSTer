@@ -80,23 +80,23 @@ module savestate_ui (
     end else begin
       // Track the OSD selector, but hold it for the duration of a
       // transaction so the active transfer cannot be redirected.
-      if (!ss_busy && osd_slot != ss_slot) begin
+      if (!ss_busy && !ss_save_req && !ss_load_req && osd_slot != ss_slot) begin
         ss_slot  <= osd_slot;
         info     <= 8'd1 + {6'd0, osd_slot};
         info_req <= 1'b1;
       end
 
       // Commands: the OSD lines pulse their status bit
-      if (!ss_busy) begin
+      if (!ss_busy && !ss_save_req && !ss_load_req) begin
         if ((osd_save & ~old_osd_save) | hk_save) begin
           ss_save_req <= 1'b1;
           op_load     <= 1'b0;
-          op_slot     <= ss_slot;
+          op_slot     <= osd_slot;
         end
         if ((osd_restore & ~old_osd_restore) | hk_load) begin
           ss_load_req <= 1'b1;
           op_load     <= 1'b1;
-          op_slot     <= ss_slot;
+          op_slot     <= osd_slot;
         end
       end
 

@@ -193,26 +193,29 @@ module disk_ii_woz (
         reg  remount_pending = 1'b0;
         reg  dd_reset_d = 1'b0;
         reg  media_present = 1'b0;
+        reg  media_readonly = 1'b0;
         always @(posedge CLK_14M) begin
             mounted_d  <= mounted_in;
             dd_reset_d <= DD_RESET;
 
             // Latch media presence on every HPS mount edge, reset or not: a
             // mount that lands while reset is held still counts as a disk.
-            if (!mounted_d && mounted_in)
+            if (!mounted_d && mounted_in) begin
                 media_present <= (IMG_SIZE != 64'd0);
+                media_readonly <= IMG_READONLY;
+            end
 
             if (DD_RESET) begin
                 mount           <= 1'b0;
                 remount_pending <= 1'b0;
-            end else if (dd_reset_d) begin
-                remount_pending <= media_present;
             end else if (!mounted_d && mounted_in) begin
                 if (mount) begin
                     mount           <= 1'b0;
                     remount_pending <= (IMG_SIZE != 64'd0);
                 end else
                     mount <= (IMG_SIZE != 64'd0);
+            end else if (dd_reset_d) begin
+                remount_pending <= media_present;
             end else if (remount_pending) begin
                 mount           <= 1'b1;
                 remount_pending <= 1'b0;
@@ -241,7 +244,7 @@ module disk_ii_woz (
             .DRIVE_SELECT(drive2_select),
             .DRIVE_SLOT(1'b0),
             .DISK_MOUNTED(mounted),
-            .DISK_WP(ctrl_wp || osd_wp[d] || !mounted),
+            .DISK_WP(ctrl_wp || media_readonly || osd_wp[d] || !mounted),
             .DOUBLE_SIDED(1'b0),
             .FLUX_TRANSITION(flux),
             .WRITE_PROTECT(wp),
@@ -294,7 +297,7 @@ module disk_ii_woz (
             .sd_buff_din(sd_din),
             .sd_buff_wr(SD_BUFF_WR),
             .img_mounted(mount),
-            .img_readonly(IMG_READONLY),
+            .img_readonly(media_readonly),
             .img_size(IMG_SIZE),
             .track_id(track_id),
             .ready(),

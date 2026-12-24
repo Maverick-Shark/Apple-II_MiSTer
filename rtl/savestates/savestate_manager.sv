@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Newsdee
 
-module savestate_manager (
+module savestate_manager #(
+  parameter COMMIT_LAST = 1'b0
+) (
   input  wire        clk,
   input  wire        reset,
   input  wire        request_save,
@@ -39,6 +41,8 @@ module savestate_manager (
   localparam [31:0] MAGIC = 32'h41324C31;
   localparam [15:0] USED_WORDS = 16'd16416;        // 64-bit slot words 0..16415
   localparam [31:0] SS_SIZE_DWORDS = 32'd32832;    // payload in 32-bit units = 2 * USED_WORDS
+  // Main writes (size + 2) dwords, counting the header separately.
+  localparam [31:0] PAYLOAD_DWORDS = SS_SIZE_DWORDS - 32'd2;
   localparam [7:0]  SS_VERSION = 8'd1;
 
   localparam [4:0] IDLE              = 5'd0;
@@ -59,6 +63,7 @@ module savestate_manager (
   localparam [4:0] APPLY_CPU         = 5'd15;
   localparam [4:0] FINISH            = 5'd16;
   localparam [4:0] FAIL              = 5'd17;
+  localparam [4:0] SAVE_COMMIT       = 5'd18;
 
   reg [4:0] state;
   reg       operation_load;
@@ -71,7 +76,7 @@ module savestate_manager (
   reg [63:0] pack_word;
   reg [63:0] load_word;
   reg [63:0] header0_read;
-  reg [31:0] ss_counter;
+  reg [31:0] ss_counter = 32'd1;
   reg [63:0] register_shadow [0:10];
 
   assign stall = busy;
@@ -96,8 +101,14 @@ module savestate_manager (
         slot_addr = {10'd0, header_index};
         slot_wr = 1'b1;
         // word 0 = {size_dwords, counter}, word 1 = {MAGIC, version, reserved[23:1], cpu}
-        slot_wdata = (header_index == 0) ? {SS_SIZE_DWORDS, ss_counter} :
+        // Invalidate first. The HPS polls word zero independently of the
+        // FPGA, so publish the new counter only after the final RAM word.
+        slot_wdata = (header_index == 0) ? (COMMIT_LAST ? 64'd0 : {SS_SIZE_DWORDS, ss_counter}) :
                      (header_index == 1) ? {MAGIC, SS_VERSION, 23'd0, locked_cpu_type} : 64'd0;
+      end
+      SAVE_COMMIT: begin
+        slot_wr = 1'b1;
+        slot_wdata = {PAYLOAD_DWORDS, ss_counter};
       end
       SAVE_REG_CAPTURE: ss_addr = {6'd0, reg_index};
       SAVE_REG_WRITE: begin
@@ -161,7 +172,7 @@ module savestate_manager (
       pack_word <= 64'd0;
       load_word <= 64'd0;
       header0_read <= 64'd0;
-      ss_counter <= 32'd1;
+      if (!COMMIT_LAST) ss_counter <= 32'd1;
     end else begin
       case (state)
         IDLE: begin
@@ -195,7 +206,7 @@ module savestate_manager (
         end
         SAVE_HEADERS: begin
           if (slot_ready) begin
-            if (header_index == 5'd15) begin
+            if (header_index == (COMMIT_LAST ? 5'd31 : 5'd15)) begin
               reg_index <= 4'd0;
               state <= SAVE_REG_CAPTURE;
             end else begin
@@ -238,7 +249,7 @@ module savestate_manager (
         SAVE_RAM_WRITE: begin
           if (slot_ready) begin
             if (byte_index == 17'h1FFFF) begin
-              state <= FINISH;
+              state <= COMMIT_LAST ? SAVE_COMMIT : FINISH;
             end else begin
               byte_index <= byte_index + 1'b1;
               byte_lane <= 3'd0;
@@ -246,6 +257,7 @@ module savestate_manager (
             end
           end
         end
+        SAVE_COMMIT: if (slot_ready) state <= FINISH;
         LOAD_HEADER0: begin
           if (slot_ready) begin
             header0_read <= slot_rdata;
@@ -268,6 +280,11 @@ module savestate_manager (
               state <= FAIL;
             end else if (slot_rdata[0] != locked_cpu_type) begin
               fail_code <= 2'd3;
+              state <= FAIL;
+            end else if (COMMIT_LAST && header0_read[63:32] != PAYLOAD_DWORDS &&
+                         header0_read[63:32] != SS_SIZE_DWORDS) begin
+              // Accept both the original v1 count and the exact payload.
+              fail_code <= 2'd2;
               state <= FAIL;
             end else if (header0_read[63:32] == 32'd0) begin
               fail_code <= 2'd2;

@@ -633,8 +633,8 @@ module apple2_top(
     // disk_ii + drive_ii x2 + the track buffer bus.  Reads the .woz image
     // over the hps_io SD block interface (one channel per drive); the
     // hps_io streaming protocol is exactly what the WOZ expects, and
-    // sd_blk_cnt is left 0 (single-block requests).  IMG_MOUNTED is a
-    // LEVEL (the wrapper latches the hps_io mount pulse).  DD_RESET is
+    // sd_blk_cnt is 0 (single-block requests). Each IMG_MOUNTED event
+    // includes the current size and read-only flag. DD_RESET is
     // reset_cold: a cold reset re-seats the drives; a warm reset leaves
     // them spinning (real-machine behavior).
     disk_ii_woz disk(
